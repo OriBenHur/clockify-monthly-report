@@ -46,9 +46,9 @@ If a month is still missing near its end, a reminder email is sent to you.
    | `REMINDER_HOOK_ID` | Not looked up, any whole number that differs from `PROCESS_HOOK_ID`. |
    | `HOURLY_RATE` | Your hourly rate in ILS as a whole number, for example `330`. |
    | `VAT_PERCENT` | The VAT percentage used when the rate feed fails, for example `18`. |
-   When you import a blueprint in Make, you pick the webhook yourself, so the hook IDs are never typed into Make.
+   The filled blueprints in `filled/` contain these hook IDs.
 
-   The generator uses the hook IDs only to build the blueprint, then replaces them with placeholders in the shared files.
+   The shared blueprints in `blueprints/` keep placeholders instead, so they are safe to publish.
 
 ## Step 2: Generate the files
 
@@ -61,9 +61,10 @@ python3 fill_html.py
 ```
 
 3. The first command prints `ALL_PASS` when every check succeeds.
+   It also writes `filled/process-report.blueprint.json` and `filled/monthly-reminder.blueprint.json` with your values.
 4. The second command writes `filled/email-draft.html` and `filled/email.html` with your values.
 
-   Use the files in `filled/` for anything you paste into Make.
+   Import the blueprints and paste the HTML only from `filled/`.
 
 Run both commands again every time you change `clockify.env`.
 
@@ -117,7 +118,7 @@ Keep the client secret only in Make, never in `clockify.env` or the repo.
 
 1. In Make, create a scenario with the timezone you report in, for example `Asia/Jerusalem`.
 2. Open the three-dot menu and choose Import Blueprint.
-3. Select `blueprints/process-report.blueprint.json`.
+3. Select `filled/process-report.blueprint.json`.
 4. Connect the Google Drive and Google Sheets modules with the OAuth client from the section above, using a Google account that can open your folders and sheet.
 5. Connect the Gmail module with the Gmail app, version 4, using the account that should create the drafts.
 6. In the first module, a custom webhook, select or create a webhook.
@@ -125,8 +126,7 @@ Keep the client secret only in Make, never in `clockify.env` or the repo.
    Copy its URL into `PROCESS_WEBHOOK_URL`, then run Step 2 again.
 
 7. Keep the first module's scheduling on Immediately, with a maximum of 5 runs per minute.
-8. Replace the placeholders as described in "Replace the placeholders in Make" below.
-9. Save the scenario, then turn it on.
+8. Save the scenario, then turn it on.
 
 If a Google module did not import, add a Google Drive module that uploads a file with Convert set to Yes and the target Google Docs, and a Google Drive module that downloads the file as Google Docs in plain text.
 
@@ -152,30 +152,16 @@ The function forwards uploads to the value of the `MAKE_WEBHOOK_URL` variable in
 ## Step 7: Import the reminder scenario in Make
 
 1. Create a second scenario with the same timezone as Step 5.
-2. Import `blueprints/monthly-reminder.blueprint.json`.
+2. Import `filled/monthly-reminder.blueprint.json`.
 3. In the first module, a custom webhook, select or create a webhook.
 
    Copy its URL, because Step 8 needs it.
 
 4. In that module's advanced settings, turn on Get request headers.
 5. Connect the Google Drive, Google Sheets, and Gmail modules as in Step 5.
-6. Replace the placeholders as described below.
-7. Save the scenario, then turn it on.
+6. Save the scenario, then turn it on.
 
 The Check token module rejects any call whose `Authorization` header is not `Bearer` followed by your `REMINDER_TOKEN`, with HTTP 403.
-
-## Replace the placeholders in Make
-
-The imported scenarios contain placeholders written in capital letters inside angle brackets, such as `<SPREADSHEET_ID>`.
-
-Replace each placeholder with the value of the same key in `clockify.env`.
-
-Two groups are handled differently.
-
-- Webhook fields: select the webhook in Make instead of typing an ID.
-- Recipients: `<TO_EMAIL_1>` and `<TO_EMAIL_2>` take the first and second entries of `TO_RECIPIENTS`, and `<CC_EMAIL_1>` to `<CC_EMAIL_4>` take the entries of `CC_RECIPIENTS` in order.
-
-`<HOURLY_RATE_ILS>` takes the value of `HOURLY_RATE`.
 
 ## Step 8: Schedule the reminder with Apps Script
 
