@@ -670,7 +670,7 @@
               "module": "regexp:Parser",
               "version": 1,
               "parameters": {
-                "pattern": "(?<![\\d:])(?<!Total: )(?<!Total )(?<!Total\\n)(?<!Total:\\n)(?<!otal: )(?<!otal )(?<!otal\\n)(?<!otal:\\n)(?<!OTAL: )(?<!OTAL )(?<!OTAL\\n)(?<!OTAL:\\n)(?<long>(?:[1-9]\\d{1,3}:[0-5]\\d:[0-5]\\d)|(?:0?9:(?:0[1-9]|[1-5]\\d):[0-5]\\d)|(?:0?9:00:(?:0[1-9]|[1-5]\\d)))",
+                "pattern": "(?<![\\d:])(?<![-–—]\\s)(?<!Total: )(?<!Total )(?<!Total\\n)(?<!Total:\\n)(?<!otal: )(?<!otal )(?<!otal\\n)(?<!otal:\\n)(?<!OTAL: )(?<!OTAL )(?<!OTAL\\n)(?<!OTAL:\\n)(?<long>(?:[1-9]\\d{1,3}:[0-5]\\d:[0-5]\\d)|(?:0?9:(?:0[1-9]|[1-5]\\d):[0-5]\\d)|(?:0?9:00:(?:0[1-9]|[1-5]\\d)))(?!\\s*[-–—])",
                 "global": false,
                 "sensitive": false,
                 "multiline": false,

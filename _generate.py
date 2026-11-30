@@ -27,13 +27,14 @@ DATE_PATTERN = r"(?<start>\d{2}/\d{2}/\d{4})\s*[-–—]\s*(?<end>\d{2}/\d{2}/\d
 HOURS_PATTERN = r"(?:^|\n)\s*Total:?\s*(?<hours>\d{1,4}:\d{2})(?::\d{2})?"
 # One entry longer than 9:00:00. The monthly Total line is not an entry.
 LONG_ENTRY_PATTERN = (
-    r"(?<![\d:])"
+    r"(?<![\d:])(?<![-–—]\s)"
     r"(?<!Total: )(?<!Total )(?<!Total\n)(?<!Total:\n)"
     r"(?<!otal: )(?<!otal )(?<!otal\n)(?<!otal:\n)"
     r"(?<!OTAL: )(?<!OTAL )(?<!OTAL\n)(?<!OTAL:\n)"
     r"(?<long>(?:[1-9]\d{1,3}:[0-5]\d:[0-5]\d)"
     r"|(?:0?9:(?:0[1-9]|[1-5]\d):[0-5]\d)"
     r"|(?:0?9:00:(?:0[1-9]|[1-5]\d)))"
+    r"(?!\s*[-–—])"
 )
 # Detailed report lines: "Client - Project - Task"
 COMPANY_PATTERN = r"(?:^|\n)\s*(?<company>[^\r\n\-]+?)\s*-\s*[^\r\n]+?\s*-\s*[^\r\n]+"
@@ -1402,6 +1403,11 @@ def check(process, reminder, message):
     assert first_long_entry("Total: 1145:15:00\n") == ""
     assert first_long_entry("Total\n145:15:00\n01/11/2026 Task 08:15:00\n") == ""
     assert first_long_entry("18:45 - 20:00\n07:45:00\n") == ""
+    assert first_long_entry("Hourly work\n01:30:00\n21:30:04 - 23:00:04\nOriBenHur\n") == ""
+    assert first_long_entry("Hourly work\n01:30:00\n09:45:32 - 18:30:32\n") == ""
+    assert first_long_entry("Hourly work\n01:30:00\n09:45:32 — 18:30:32\n") == ""
+    assert first_long_entry("Hourly work\n10:30:00\n09:00:00 - 19:30:00\n") == "10:30:00"
+    assert first_long_entry("Hourly work\n09:30:00\n9:00 - 18:30\n") == "09:30:00"
     assert 'name="confirmLong" value="yes"' in UPLOAD_HTML
     assert last_hours(samples["same line"]) == "85:30"
     assert last_hours(samples["next line"]) == "85:30"
