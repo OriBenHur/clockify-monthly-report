@@ -83,7 +83,9 @@
           result.innerHTML = section.innerHTML;
           breakAfterPeriods(result);
         } else if (payload.ok) {
-          result.innerHTML = "<p style=\"margin:0;\">Report processed.</p>";
+          result.innerHTML =
+            "<p style=\"margin:0 0 0.75rem;\">Make did not confirm the report.</p>" +
+            "<p style=\"margin:0;\">Check the run in Make before you upload again.</p>";
         } else {
           result.innerHTML =
             "<p style=\"margin:0 0 0.75rem;\">Upload failed.</p>" +

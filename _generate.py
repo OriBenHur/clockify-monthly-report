@@ -43,16 +43,23 @@ TO = ENV["TO_RECIPIENTS"]
 CC = ENV["CC_RECIPIENTS"]
 HOURLY_RATE = int(ENV["HOURLY_RATE"])
 VAT_PERCENT = int(ENV["VAT_PERCENT"])
-OVERTIME_HOURS = ENV["OVERTIME_THRESHOLD_HOURS"]
-OVERTIME_RATE = ENV["OVERTIME_RATE_NOTE"]
+VAT_API_URL = "https://vatestimator.com/api/v1/rates.json"
+VAT_MIN = 5
+VAT_MAX = 35
 SUCCESS = "Report successfully processed and Gmail draft created!"
 DEFAULT_SHEET_TAB = ENV["CLIENT_NAME"]
 YOUR_NAME = ENV["YOUR_NAME"]
+COMPANY_NAME = ENV.get("COMPANY_NAME", "")
 YOUR_FIRST_NAME = ENV["YOUR_FIRST_NAME"]
 YOUR_EMAIL = ENV["YOUR_EMAIL"]
 APPROVER_NAME = ENV["APPROVER_NAME"]
 UPLOAD_FORM_URL = ENV["UPLOAD_FORM_URL"]
 REPORT_FILE_PREFIX = YOUR_NAME.replace(" ", "_") + "_Time_Report"
+def draft_subject(name, company):
+    return "Hourly Work Report & Approval - " + name + (f" ({company})" if company else "") + " - {{12.value}}"
+
+
+DRAFT_SUBJECT = draft_subject(YOUR_NAME, COMPANY_NAME)
 SPREADSHEET_ID = ENV["SPREADSHEET_ID"]
 CLOCKIFY_REPORTS_FOLDER = ENV["CLOCKIFY_REPORTS_FOLDER_ID"]
 PROCESSED_FOLDER = ENV["PROCESSED_FOLDER_ID"]
@@ -140,6 +147,13 @@ LONG_FORM = 38
 LONG_MAIL = 39
 LONG_DRIVE = 51
 LONG_TEXT = 52
+REPORT_ROUTER = 56
+SUMMARY_FAIL = 57
+READ_FAIL = 58
+VAT_FETCH = 59
+VAT_RATE = 60
+VAT_FETCH_RESUME = 61
+SUMMARY_MARKER = "Summary report"
 
 
 def month_switch(source):
@@ -216,6 +230,11 @@ FAILURE_HTML = page(
     "Dates must be DD/MM/YYYY, and the Total must be HH:MM or HH:MM:SS.",
     "Then look at the scenario run in Make.",
 )
+SUMMARY_HTML = page(
+    "Wrong report",
+    "This is the Summary report.",
+    "Export the Detailed report from Clockify and upload that one.",
+)
 DENY_HTML = page(
     "Unauthorized",
     "This form is not authorized.",
@@ -230,43 +249,7 @@ LONG_HTML = page(
 )
 
 
-def overtime_block(hours):
-    if not hours:
-        return ""
-    hours = int(hours)
-    return (
-        '{{if(' + MINUTES_EXPR + f' > {hours} * 60; "'
-        "<div style='margin:20px 0 0;padding:12px 14px;background:#fff8e6;border-left:3px solid #b45309;'>"
-        f"<p style='margin:0;'>This month's total exceeds {hours} hours.</p>"
-        "<p style='margin:8px 0 0;'>" + OVERTIME_RATE + "</p>"
-        "</div>\"; \"\")}}"
-    )
-
-
-def overtime_redactions():
-    if not OVERTIME_HOURS or not OVERTIME_RATE:
-        return []
-    hours = int(OVERTIME_HOURS)
-    return [
-        (f"> {hours} * 60; ", "> <OVERTIME_THRESHOLD_HOURS> * 60; "),
-        (f"exceeds {hours} hours.", "exceeds <OVERTIME_THRESHOLD_HOURS> hours."),
-        (OVERTIME_RATE, "<OVERTIME_RATE_NOTE>"),
-    ]
-
-
-def overtime_markers():
-    if not OVERTIME_HOURS or not OVERTIME_RATE:
-        return []
-    hours = int(OVERTIME_HOURS)
-    return [
-        (f"> {hours} * 60; ", "> [OVERTIME_THRESHOLD_HOURS] * 60; "),
-        (f"exceeds {hours} hours.", "exceeds [OVERTIME_THRESHOLD_HOURS] hours."),
-        (OVERTIME_RATE, "[OVERTIME_RATE_NOTE]"),
-    ]
-
-
 def email_html():
-    overtime = overtime_block(OVERTIME_HOURS)
     row = (
         "                                <tr>\n"
         "                                    <td style='padding:10px 0;border-bottom:1px solid #e4e7eb;color:#52606d;'>{label}</td>\n"
@@ -278,7 +261,7 @@ def email_html():
         row.format(label="Total hours", value="{{9.value}}"),
         row.format(label="Hourly rate", value=f"{HOURLY_RATE} ILS"),
         row.format(label="Base", value="{{15.value}} ILS"),
-        row.format(label=f"VAT {VAT_PERCENT}%", value="{{16.value}} ILS"),
+        row.format(label="VAT {{" + str(VAT_RATE) + ".value}}%", value="{{16.value}} ILS"),
         row.format(label="Total", value="{{17.value}} ILS"),
     ])
     return f"""<!DOCTYPE html>
@@ -300,7 +283,6 @@ def email_html():
                             <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
 {rows}
                             </table>
-                            {overtime}
                             <p style="margin:20px 0 0;">{APPROVER_NAME}, please approve this time report.</p>
                             <p style="margin:16px 0 0;color:#52606d;font-size:13px;">The Clockify PDF is attached.</p>
                         </td>
@@ -399,7 +381,9 @@ UPLOAD_HTML = """<!DOCTYPE html>
           result.innerHTML = section.innerHTML;
           breakAfterPeriods(result);
         } else if (payload.ok) {
-          result.innerHTML = "<p style=\\"margin:0;\\">Report processed.</p>";
+          result.innerHTML =
+            "<p style=\\"margin:0 0 0.75rem;\\">Make did not confirm the report.</p>" +
+            "<p style=\\"margin:0;\\">Check the run in Make before you upload again.</p>";
         } else {
           result.innerHTML =
             "<p style=\\"margin:0 0 0.75rem;\\">Upload failed.</p>" +
@@ -545,6 +529,25 @@ def filt(name, left, right, op):
     return {"name": name, "conditions": [[{"a": left, "b": right, "o": op}]]}
 
 
+REPORT_FIELDS = ("{{6.start}}", "{{7.hours}}", "{{30.company}}")
+
+
+def report_read():
+    return [[
+        cond
+        for field in REPORT_FIELDS
+        for cond in ({"a": field, "b": "", "o": "exist"}, {"a": field, "b": "", "o": "text:notequal"})
+    ]]
+
+
+def report_missing(extra):
+    return [
+        [{"a": field, "b": "", "o": op}, extra]
+        for field in REPORT_FIELDS
+        for op in ("notexist", "text:equal")
+    ]
+
+
 def logged_months_text(module_id):
     # google-sheets:makeAPICall nests the Sheets payload under body.
     # Output is body.values = [["September 2026"], ...].
@@ -602,6 +605,63 @@ def failure_handler(x, y, respond_id, rollback_id):
     ]
 
 
+def http_get(module_id, x, y, name, url, onerror=None):
+    return mod(
+        module_id, "http:MakeRequest", x, y, name, version=4,
+        parameters={"authenticationType": "noAuth", "tlsType": "", "proxyKeychain": ""},
+        mapper={
+            "url": url,
+            "method": "get",
+            "contentType": "",
+            "parseResponse": True,
+            "stopOnHttpError": True,
+            "allowRedirects": True,
+            "shareCookies": False,
+            "requestCompressedContent": True,
+            "timeout": 40,
+        },
+        onerror=onerror,
+    )
+
+
+def vat_rate_ref():
+    return (
+        'get(map(' + str(VAT_FETCH) + '.data.rates; "standard_rate"; "code"; "IL"); 1)'
+    )
+
+
+def vat_percent_formula():
+    fetched = vat_rate_ref()
+    fallback = str(VAT_PERCENT)
+    return (
+        "{{if(" + str(VAT_FETCH) + ".statusCode = 200; "
+        "if(" + fetched + " >= " + str(VAT_MIN) + "; "
+        "if(" + fetched + " <= " + str(VAT_MAX) + "; "
+        + fetched + "; " + fallback + "); "
+        + fallback + "); " + fallback + ")}}"
+    )
+
+
+def chosen_vat(status_code, payload, fallback=None):
+    fallback = VAT_PERCENT if fallback is None else fallback
+    rows = payload.get("rates") if isinstance(payload, dict) else None
+    if status_code != 200 or not isinstance(rows, list):
+        return fallback
+    rate = next(
+        (
+            row.get("standard_rate")
+            for row in rows
+            if isinstance(row, dict) and row.get("code") == "IL"
+        ),
+        None,
+    )
+    if isinstance(rate, bool) or not isinstance(rate, (int, float)):
+        return fallback
+    if rate < VAT_MIN or rate > VAT_MAX:
+        return fallback
+    return rate
+
+
 def http_request(module_id, x, y, name, url, fields):
     return mod(
         module_id, "http:MakeRequest", x, y, name, version=4,
@@ -637,7 +697,7 @@ def parser(module_id, x, name, pattern, text, global_match, sensitive, onerror=N
             "sensitive": sensitive,
             "multiline": False,
             "singleline": False,
-            "continueWhenNoRes": False,
+            "continueWhenNoRes": True,
             "ignoreInfiniteLoopsWhenGlobal": global_match,
         },
         mapper={"text": text},
@@ -724,23 +784,31 @@ def process_blueprint(message):
             COMPANY, 1650, "Company name", COMPANY_PATTERN, "{{5.data}}",
             False, True, onerror=failure_handler(1650, 280, 48, 49),
         ),
+    ]
+    detailed = [
         variable(HOURS_HM, 1800, "Hours HH:MM", "{{7.hours}}"),
         variable(MINUTES, 2400, "Billable minutes", "{{" + MINUTES_EXPR + "}}"),
         variable(DECIMAL, 2700, "Decimal hours", "{{10.value / 60}}"),
         variable(MONTH, 3000, "Month year", month_year_from_pdf()),
         variable(START, 3300, "Start date", long_date("start")),
         variable(END, 3600, "End date", long_date("end")),
+        http_get(
+            VAT_FETCH, 3750, 0, "Israel VAT rate",
+            VAT_API_URL,
+            onerror=[mod(VAT_FETCH_RESUME, "builtin:Resume", 3750, 220, "Continue with the env VAT")],
+        ),
+        variable(VAT_RATE, 3825, "VAT percent", vat_percent_formula()),
         variable(
             SUBTOTAL, 3900, "Subtotal",
             f'{{{{formatNumber(10.value * {HOURLY_RATE} / 60; 2; "."; ",")}}}}',
         ),
         variable(
             VAT, 4200, "VAT amount",
-            f'{{{{formatNumber(floor(10.value * {HOURLY_RATE} * 100 / 60 * {VAT_PERCENT} / 100 + 0.5) / 100; 2; "."; ",")}}}}',
+            f'{{{{formatNumber(floor(10.value * {HOURLY_RATE} * 100 / 60 * {VAT_RATE}.value / 100 + 0.5) / 100; 2; "."; ",")}}}}',
         ),
         variable(
             TOTAL, 4500, "Total with VAT",
-            f'{{{{formatNumber((10.value * {HOURLY_RATE} * 100 / 60 + floor(10.value * {HOURLY_RATE} * 100 / 60 * {VAT_PERCENT} / 100 + 0.5)) / 100; 2; "."; ",")}}}}',
+            f'{{{{formatNumber((10.value * {HOURLY_RATE} * 100 / 60 + floor(10.value * {HOURLY_RATE} * 100 / 60 * {VAT_RATE}.value / 100 + 0.5)) / 100; 2; "."; ",")}}}}',
         ),
         variable(PDF_FILE, 4650, "PDF file name", PDF_NAME),
     ]
@@ -748,7 +816,6 @@ def process_blueprint(message):
         LONG_ENTRY, 4700, "Long entry", LONG_ENTRY_PATTERN, "{{5.data}}",
         False, False,
     )
-    long_parser["parameters"]["continueWhenNoRes"] = True
     long_parser["metadata"]["interface"] = [
         {"name": "long", "type": "text", "label": "long"},
     ]
@@ -798,7 +865,7 @@ def process_blueprint(message):
                                     "5": APPROVER_NAME,
                                     "6": TO,
                                     "7": CC,
-                                    "8": str(VAT_PERCENT),
+                                    "8": "{{" + str(VAT_RATE) + ".value}}",
                                 },
                             },
                         ),
@@ -808,7 +875,7 @@ def process_blueprint(message):
                             mapper={
                                 "to": TO.split(", "),
                                 "cc": CC.split(", "),
-                                "subject": "DevOps Consulting Time Report - {{12.value}}",
+                                "subject": DRAFT_SUBJECT,
                                 "bodyType": "rawHtml",
                                 "content": message,
                                 "attachments": [{
@@ -911,7 +978,22 @@ def process_blueprint(message):
             {"a": "{{1.driveFileId}}", "b": "", "o": "text:notequal"},
         ]],
     }
-    good.extend([long_parser, long_text, long_router])
+    detailed.extend([long_parser, long_text, long_router])
+    detailed[0]["filter"] = {"name": "Detailed report read", "conditions": report_read()}
+    summary_fail = respond(SUMMARY_FAIL, 0, 0, "Reject the Summary report", 422, SUMMARY_HTML)
+    summary_fail["filter"] = {
+        "name": "Summary report",
+        "conditions": report_missing({"a": "{{5.data}}", "b": SUMMARY_MARKER, "o": "text:contain"}),
+    }
+    read_fail = respond(READ_FAIL, 0, 0, "Tell the browser it failed", 422, FAILURE_HTML)
+    read_fail["filter"] = {
+        "name": "Report not readable",
+        "conditions": report_missing({"a": "{{5.data}}", "b": SUMMARY_MARKER, "o": "text:notcontain"}),
+    }
+    good.append(mod(
+        REPORT_ROUTER, "builtin:BasicRouter", 0, 0, "Detailed report?",
+        routes=[{"flow": detailed}, {"flow": [summary_fail]}, {"flow": [read_fail]}],
+    ))
     good[0]["filter"] = filt("Form password matches", "{{1.password}}", FORM_PASSWORD, "text:equal")
     branch["routes"][0]["flow"][0]["filter"] = {
         "name": "Month already logged",
@@ -1309,6 +1391,50 @@ def company_of(text):
     return match.group("company").strip()
 
 
+def parsed_fields(text):
+    values = {"{{5.data}}": text}
+    for module_id, pattern, flags in (
+        (DATES, DATE_PATTERN, 0),
+        (HOURS, HOURS_PATTERN, re.IGNORECASE),
+        (COMPANY, COMPANY_PATTERN, 0),
+    ):
+        match = re.search(js_named(pattern), text, flags)
+        for name, value in (match.groupdict() if match else {}).items():
+            values["{{" + f"{module_id}.{name}" + "}}"] = value
+    return values
+
+
+def condition_holds(cond, values):
+    left = values.get(cond["a"])
+    op = cond["o"]
+    if op == "exist":
+        return left is not None
+    if op == "notexist":
+        return left is None
+    left = left or ""
+    if op == "text:equal":
+        return left == cond["b"]
+    if op == "text:notequal":
+        return left != cond["b"]
+    if op == "text:contain":
+        return cond["b"] in left
+    if op == "text:notcontain":
+        return cond["b"] not in left
+    raise AssertionError(f"unknown operator {op}")
+
+
+def report_routes(router_node, text):
+    values = parsed_fields(text)
+    return [
+        index
+        for index, route in enumerate(router_node["routes"])
+        if any(
+            all(condition_holds(cond, values) for cond in group)
+            for group in route["flow"][0]["filter"]["conditions"]
+        )
+    ]
+
+
 def money(hhmm):
     hours, minutes = (int(part) for part in hhmm.split(":"))
     billable = hours * 60 + minutes
@@ -1343,17 +1469,18 @@ def check(process, reminder, message):
     ids = set()
     walk(process["flow"], ids)
     walk(reminder["flow"], set())
+    draft = next(n for n in _modules(process["flow"]) if n["id"] == DRAFT)
+    assert draft["mapper"]["subject"] == DRAFT_SUBJECT
+    assert draft_subject("Ori Ben Hur", "FixOps") == "Hourly Work Report & Approval - Ori Ben Hur (FixOps) - {{12.value}}"
+    assert draft_subject("Ori Ben Hur", "") == "Hourly Work Report & Approval - Ori Ben Hur - {{12.value}}"
+    assert "()" not in draft_subject("Ori Ben Hur", "")
+    assert '"subject": "DevOps Consulting' not in json.dumps(process)
     assert SUCCESS in json.dumps(process)
     assert "{{12.value}} drafts was created." in json.dumps(process)
     assert "Open Gmail drafts, review the attached PDF" in json.dumps(process)
-    assert overtime_block(OVERTIME_HOURS) in message
-    assert overtime_block("") == ""
-    assert "overtime component" not in message
-    if OVERTIME_HOURS:
-        assert f"> {int(OVERTIME_HOURS)} * 60; " in message
-        assert f"exceeds {int(OVERTIME_HOURS)} hours." in message
-    else:
-        assert "* 60; " not in message
+    assert "overtime" not in message.lower() and "exceeds" not in message
+    assert "* 60; " not in message and "{{if(" not in message
+    assert "overtime" not in UPLOAD_HTML.lower()
     assert f"{APPROVER_NAME}, please approve this time report." in message
     assert f"@{APPROVER_NAME.split()[0]}" not in message
     assert f"{HOURLY_RATE} ILS" in message
@@ -1439,17 +1566,44 @@ def check(process, reminder, message):
     assert math.isclose(vat, expected_vat)
     assert math.isclose(total, float(exact_subtotal) + expected_vat)
     assert money("79:45")[0] == 4785
-    if OVERTIME_HOURS:
-        threshold = int(OVERTIME_HOURS) * 60
-        assert money(f"{int(OVERTIME_HOURS) - 1}:45")[0] < threshold
-        assert money(f"{int(OVERTIME_HOURS)}:00")[0] == threshold
-        assert money(f"{int(OVERTIME_HOURS)}:01")[0] == threshold + 1
+    assert money("80:00")[0] == 4800
+    assert money("80:01")[0] == 4801
     one_minute = Fraction(HOURLY_RATE, 60)
     expected_one_vat = math.floor(one_minute * VAT_PERCENT + Fraction(1, 2)) / 100
     _, one_subtotal, one_vat, one_total = money("00:01")
     assert math.isclose(one_subtotal, float(one_minute))
     assert math.isclose(one_vat, expected_one_vat)
     assert math.isclose(one_total, float(one_minute) + expected_one_vat)
+    def feed(rate, code="IL"):
+        return {"rates": [{"code": "DE", "standard_rate": 19}, {"code": code, "standard_rate": rate}]}
+
+    assert chosen_vat(200, feed(18)) == 18
+    assert chosen_vat(200, feed(17)) == 17
+    assert chosen_vat(200, feed(VAT_MIN)) == VAT_MIN
+    assert chosen_vat(200, feed(VAT_MAX)) == VAT_MAX
+    assert chosen_vat(200, feed(VAT_MIN - 1)) == VAT_PERCENT
+    assert chosen_vat(200, feed(VAT_MAX + 1)) == VAT_PERCENT
+    assert chosen_vat(200, feed(18, code="DE")) == VAT_PERCENT
+    assert chosen_vat(401, feed(18)) == VAT_PERCENT
+    assert chosen_vat(200, feed("18")) == VAT_PERCENT
+    assert chosen_vat(200, {"rates": []}) == VAT_PERCENT
+    assert chosen_vat(200, {}) == VAT_PERCENT
+    assert chosen_vat(200, None) == VAT_PERCENT
+    fetch = next(n for n in _modules(process["flow"]) if n["id"] == VAT_FETCH)
+    assert fetch["mapper"]["url"] == VAT_API_URL
+    assert fetch["mapper"]["method"] == "get"
+    assert "headers" not in fetch["mapper"]
+    assert "queryParameters" not in fetch["mapper"]
+    assert "x-api-key" not in json.dumps(process)
+    assert "apiverve" not in json.dumps(process).lower()
+    assert fetch["mapper"]["parseResponse"] is True
+    assert fetch["mapper"]["stopOnHttpError"] is True
+    assert fetch["onerror"][0]["id"] == VAT_FETCH_RESUME
+    assert fetch["onerror"][0]["module"] == "builtin:Resume"
+    rate_var = next(n for n in _modules(process["flow"]) if n["id"] == VAT_RATE)
+    assert rate_var["mapper"]["value"] == vat_percent_formula()
+    assert f"VAT {{{{{VAT_RATE}.value}}}}%" in message
+    assert f"* {VAT_RATE}.value / 100" in json.dumps(process)
 
     assert is_last_day(date(2026, 9, 30))
     assert not is_last_day(date(2026, 9, 29))
@@ -1529,7 +1683,37 @@ def check(process, reminder, message):
     assert rem[9]["module"] == "google-email:sendAnEmail"
     assert rem[9]["id"] == 7
 
-    long_router_node = process["flow"][1]["routes"][1]["flow"][-1]
+    report_router_node = process["flow"][1]["routes"][1]["flow"][-1]
+    assert report_router_node["id"] == REPORT_ROUTER
+    assert [r["flow"][0]["id"] for r in report_router_node["routes"]] == [HOURS_HM, SUMMARY_FAIL, READ_FAIL]
+    for node in process["flow"][1]["routes"][1]["flow"][3:6]:
+        assert node["parameters"]["continueWhenNoRes"] is True, node["id"]
+    for route_index in (1, 2):
+        fail = report_router_node["routes"][route_index]["flow"][0]
+        assert fail["mapper"]["status"] == 422
+        assert "<section" in fail["mapper"]["body"]
+    assert report_router_node["routes"][1]["flow"][0]["mapper"]["body"] == SUMMARY_HTML
+    assert report_router_node["routes"][2]["flow"][0]["mapper"]["body"] == FAILURE_HTML
+    detailed_text = (
+        "Detailed report\n01/11/2026 - 30/11/2026\nTotal: 145:15:00\n"
+        "DevOps Consulting - Antidote Health - Hourly work\n01:30:00\n21:30:04 - 23:00:04\nOriBenHur\n"
+    )
+    route_cases = {
+        "detailed": (detailed_text, [0]),
+        "summary": (summary_text, [1]),
+        "summary with crlf": (summary_text.replace("\n", " \r\n"), [1]),
+        "empty text": ("", [2]),
+        "no company, no header": ("01/11/2026 - 30/11/2026\nTotal: 145:15:00\n", [2]),
+        "no dates": ("Detailed report\nTotal: 145:15:00\nA - B - C\n", [2]),
+        "no total": ("Detailed report\n01/11/2026 - 30/11/2026\nA - B - C\n", [2]),
+        "summary header, no dates": ("Summary report\nTotal: 10:00\n", [1]),
+    }
+    for label, (text, expected) in route_cases.items():
+        taken = report_routes(report_router_node, text)
+        print(f"route {label}: {taken}")
+        assert taken == expected, (label, taken)
+
+    long_router_node = report_router_node["routes"][0]["flow"][-1]
     assert long_router_node["id"] == LONG_ROUTER
     assert long_router_node["routes"][0]["flow"][0]["filter"]["name"] == "No long entry or already confirmed"
     assert long_router_node["routes"][1]["flow"][0]["filter"]["name"] == "Form upload needs confirmation"
@@ -1539,7 +1723,8 @@ def check(process, reminder, message):
     assert append["module"] == "google-sheets:addRow"
     values = append["mapper"]["values"]
     assert list(values) == ["0", "1", "2", "3", "4", "5", "6", "7", "8"]
-    assert values["4"] == str(HOURLY_RATE) and values["5"] == APPROVER_NAME and values["8"] == str(VAT_PERCENT)
+    assert values["4"] == str(HOURLY_RATE) and values["5"] == APPROVER_NAME
+    assert values["8"] == "{{" + str(VAT_RATE) + ".value}}"
     assert values["6"] == TO and values["7"] == CC
     assert append["mapper"]["mode"] == "map"
     assert append["mapper"]["sheetId"] == "{{30.company}}"
@@ -1572,7 +1757,8 @@ def check(process, reminder, message):
     assert "ActionSendData" not in blob and "ActionSendData" not in reminder_blob
     assert "http:MakeRequest" in reminder_blob
     assert WEBHOOK_URL in reminder_blob
-    assert blob.count("{{5.data}}") == 4
+    assert sum((n.get("mapper") or {}).get("text") == "{{5.data}}" for n in _modules(process["flow"])) == 4
+    assert blob.count("{{5.data}}") == 4 + 2 * 2 * len(REPORT_FIELDS)
     assert "values/'{{30.company}}'!A2:A" in blob
     assert "values/'{{10.properties.title}}'!A2:A" in reminder_blob
     assert LIST_SHEETS_URL in reminder_blob
@@ -1596,6 +1782,8 @@ def check(process, reminder, message):
     assert WEBHOOK_URL not in UPLOAD_HTML
     assert 'action="/api/upload"' in UPLOAD_HTML
     assert 'id="result"' in UPLOAD_HTML
+    assert "Make did not confirm the report." in UPLOAD_HTML
+    assert ">Report processed.</p>" not in UPLOAD_HTML
     assert "fetch(\"/api/upload\"" in UPLOAD_HTML
     assert WEBHOOK_URL in UPLOAD_FUNCTION_JS
     assert "onRequestPost" in UPLOAD_FUNCTION_JS
@@ -1718,7 +1906,8 @@ If a month is still missing near its end, a reminder email is sent to you.
    | `TO_RECIPIENTS` | Comma-separated addresses, chosen by you, that receive the Gmail draft. |
    | `CC_RECIPIENTS` | Comma-separated addresses, chosen by you, to copy on the draft. |
    | `APPROVER_NAME` | The name the draft asks to approve the report, which you choose. |
-   | `YOUR_NAME` | Your full name, used in the PDF filename. |
+   | `YOUR_NAME` | Your full name, used in the PDF filename and the email subject. |
+   | `COMPANY_NAME` | Your company name, shown in the email subject. Leave it empty to leave it out of the subject. |
    | `YOUR_FIRST_NAME` | Your first name, used in the reminder greeting. |
    | `YOUR_EMAIL` | Your own address, which receives the reminder. |
    | `CLIENT_NAME` | The client name exactly as Clockify shows it, used in the PDF filename. |
@@ -1732,10 +1921,7 @@ If a month is still missing near its end, a reminder email is sent to you.
    | `PROCESS_HOOK_ID` | Not looked up, any whole number that differs from `REMINDER_HOOK_ID`. |
    | `REMINDER_HOOK_ID` | Not looked up, any whole number that differs from `PROCESS_HOOK_ID`. |
    | `HOURLY_RATE` | Your hourly rate in ILS as a whole number, for example `330`. |
-   | `VAT_PERCENT` | The VAT percentage you charge, for example `18`. |
-   | `OVERTIME_THRESHOLD_HOURS` | The hours a month can reach before the draft shows the overtime box, where leaving it empty turns the box off. |
-   | `OVERTIME_RATE_NOTE` | The text shown in the overtime box, under the threshold line. |
-
+   | `VAT_PERCENT` | The VAT percentage used when the rate feed fails, for example `18`. |
    When you import a blueprint in Make, you pick the webhook yourself, so the hook IDs are never typed into Make.
 
    The generator uses the hook IDs only to build the blueprint, then replaces them with placeholders in the shared files.
@@ -1933,8 +2119,10 @@ Calling the reminder with the correct token sends the reminder email when the mo
 
 - Minutes are hours times 60, plus the minutes.
 - The subtotal is the month's minutes times `HOURLY_RATE`, divided by 60.
-- VAT is the subtotal times `VAT_PERCENT`, divided by 100, rounded half up.
-- The overtime box appears only when the month passes `OVERTIME_THRESHOLD_HOURS` hours, and only when that value is set.
+- The VAT percentage is the current Israel standard rate.
+- It is read from `https://vatestimator.com/api/v1/rates.json`, which needs no API key.
+- If the request fails, Israel is missing, or the rate is outside 5 to 35, the percentage is `VAT_PERCENT`.
+- VAT is the subtotal times that percentage, divided by 100, rounded half up.
 """
 
 
@@ -1952,16 +2140,14 @@ SHARED_REDACTIONS = [
     (f'"hook": {PROCESS_HOOK_ID}', '"hook": "<PROCESS_HOOK_ID>"'),
     (f'"hook": {REMINDER_HOOK_ID}', '"hook": "<REMINDER_HOOK_ID>"'),
     (f'"4": "{HOURLY_RATE}"', '"4": "<HOURLY_RATE_ILS>"'),
-    (f'"8": "{VAT_PERCENT}"', '"8": "<VAT_PERCENT>"'),
     (f"* {HOURLY_RATE} / 60", "* <HOURLY_RATE_ILS> / 60"),
     (f"* {HOURLY_RATE} * 100 / 60", "* <HOURLY_RATE_ILS> * 100 / 60"),
-    (f"* {VAT_PERCENT} / 100", "* <VAT_PERCENT> / 100"),
+    (f"; {VAT_PERCENT})", "; <VAT_PERCENT>)"),
     (f"{HOURLY_RATE} ILS", "<HOURLY_RATE_ILS> ILS"),
-    (f"VAT {VAT_PERCENT}%", "VAT <VAT_PERCENT>%"),
-    *overtime_redactions(),
     (APPROVER_NAME, "<APPROVER_NAME>"),
     (f"Hello {YOUR_FIRST_NAME},", "Hello <YOUR_FIRST_NAME>,"),
     (YOUR_NAME, "<YOUR_NAME>"),
+    *([(COMPANY_NAME, "<COMPANY_NAME>")] if COMPANY_NAME else []),
     (f"{REPORT_FILE_PREFIX}_", "<YOUR_NAME>_Time_Report_"),
     (DEFAULT_SHEET_TAB.replace(" ", "_"), "<CLIENT_NAME>"),
     (DEFAULT_SHEET_TAB, "<CLIENT_NAME>"),
@@ -1985,8 +2171,6 @@ def assert_redacted(text):
 
 HTML_MARKERS = [
     (f"{HOURLY_RATE} ILS", "[HOURLY_RATE] ILS"),
-    (f"VAT {VAT_PERCENT}%", "VAT [VAT_PERCENT]%"),
-    *overtime_markers(),
     (APPROVER_NAME, "[APPROVER_NAME]"),
     (f"Hello {YOUR_FIRST_NAME},", "Hello [YOUR_FIRST_NAME],"),
     (UPLOAD_FORM_URL, "[UPLOAD_FORM_URL]"),
@@ -2050,7 +2234,8 @@ def main():
     assert saved["flow"][1]["routes"][1]["flow"][3]["parameters"]["pattern"] == DATE_PATTERN
     assert saved["flow"][1]["routes"][1]["flow"][4]["parameters"]["pattern"] == HOURS_PATTERN
     assert saved["flow"][1]["routes"][1]["flow"][5]["parameters"]["pattern"] == COMPANY_PATTERN
-    assert saved["flow"][1]["routes"][1]["flow"][6]["mapper"]["value"] == "{{7.hours}}"
+    assert saved["flow"][1]["routes"][1]["flow"][6]["id"] == REPORT_ROUTER
+    assert saved["flow"][1]["routes"][1]["flow"][6]["routes"][0]["flow"][0]["mapper"]["value"] == "{{7.hours}}"
     assert "BasicAggregator" not in json.dumps(saved)
     assert (ROOT / "email-draft.html").read_text(encoding="utf-8") == redact_html(message)
     assert (ROOT / "email.html").read_text(encoding="utf-8") == redact_html(reminder_mail["mapper"]["content"] + "\n")

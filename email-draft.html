@@ -32,7 +32,7 @@
                                     <td style='padding:10px 0;border-bottom:1px solid #e4e7eb;text-align:right;font-weight:600;'>{{15.value}} ILS</td>
                                 </tr>
                                 <tr>
-                                    <td style='padding:10px 0;border-bottom:1px solid #e4e7eb;color:#52606d;'>VAT [VAT_PERCENT]%</td>
+                                    <td style='padding:10px 0;border-bottom:1px solid #e4e7eb;color:#52606d;'>VAT {{60.value}}%</td>
                                     <td style='padding:10px 0;border-bottom:1px solid #e4e7eb;text-align:right;font-weight:600;'>{{16.value}} ILS</td>
                                 </tr>
                                 <tr>
@@ -40,7 +40,6 @@
                                     <td style='padding:10px 0;border-bottom:1px solid #e4e7eb;text-align:right;font-weight:600;'>{{17.value}} ILS</td>
                                 </tr>
                             </table>
-                            {{if(parseNumber(get(split(9.value; ":"); 1)) * 60 + parseNumber(get(split(9.value; ":"); 2)) > [OVERTIME_THRESHOLD_HOURS] * 60; "<div style='margin:20px 0 0;padding:12px 14px;background:#fff8e6;border-left:3px solid #b45309;'><p style='margin:0;'>This month's total exceeds [OVERTIME_THRESHOLD_HOURS] hours.</p><p style='margin:8px 0 0;'>[OVERTIME_RATE_NOTE]</p></div>"; "")}}
                             <p style="margin:20px 0 0;">[APPROVER_NAME], please approve this time report.</p>
                             <p style="margin:16px 0 0;color:#52606d;font-size:13px;">The Clockify PDF is attached.</p>
                         </td>

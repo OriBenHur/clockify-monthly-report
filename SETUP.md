@@ -30,7 +30,8 @@ If a month is still missing near its end, a reminder email is sent to you.
    | `TO_RECIPIENTS` | Comma-separated addresses, chosen by you, that receive the Gmail draft. |
    | `CC_RECIPIENTS` | Comma-separated addresses, chosen by you, to copy on the draft. |
    | `APPROVER_NAME` | The name the draft asks to approve the report, which you choose. |
-   | `YOUR_NAME` | Your full name, used in the PDF filename. |
+   | `YOUR_NAME` | Your full name, used in the PDF filename and the email subject. |
+   | `COMPANY_NAME` | Your company name, shown in the email subject. Leave it empty to leave it out of the subject. |
    | `YOUR_FIRST_NAME` | Your first name, used in the reminder greeting. |
    | `YOUR_EMAIL` | Your own address, which receives the reminder. |
    | `CLIENT_NAME` | The client name exactly as Clockify shows it, used in the PDF filename. |
@@ -44,10 +45,7 @@ If a month is still missing near its end, a reminder email is sent to you.
    | `PROCESS_HOOK_ID` | Not looked up, any whole number that differs from `REMINDER_HOOK_ID`. |
    | `REMINDER_HOOK_ID` | Not looked up, any whole number that differs from `PROCESS_HOOK_ID`. |
    | `HOURLY_RATE` | Your hourly rate in ILS as a whole number, for example `330`. |
-   | `VAT_PERCENT` | The VAT percentage you charge, for example `18`. |
-   | `OVERTIME_THRESHOLD_HOURS` | The hours a month can reach before the draft shows the overtime box, where leaving it empty turns the box off. |
-   | `OVERTIME_RATE_NOTE` | The text shown in the overtime box, under the threshold line. |
-
+   | `VAT_PERCENT` | The VAT percentage used when the rate feed fails, for example `18`. |
    When you import a blueprint in Make, you pick the webhook yourself, so the hook IDs are never typed into Make.
 
    The generator uses the hook IDs only to build the blueprint, then replaces them with placeholders in the shared files.
@@ -245,5 +243,7 @@ Calling the reminder with the correct token sends the reminder email when the mo
 
 - Minutes are hours times 60, plus the minutes.
 - The subtotal is the month's minutes times `HOURLY_RATE`, divided by 60.
-- VAT is the subtotal times `VAT_PERCENT`, divided by 100, rounded half up.
-- The overtime box appears only when the month passes `OVERTIME_THRESHOLD_HOURS` hours, and only when that value is set.
+- The VAT percentage is the current Israel standard rate.
+- It is read from `https://vatestimator.com/api/v1/rates.json`, which needs no API key.
+- If the request fails, Israel is missing, or the rate is outside 5 to 35, the percentage is `VAT_PERCENT`.
+- VAT is the subtotal times that percentage, divided by 100, rounded half up.
