@@ -2,7 +2,7 @@
 
 This guide sets up a monthly time report.
 
-Each month you export a Clockify summary as a PDF and upload it on a web page.
+Each month you export the Clockify Detailed report as a PDF and upload it on a web page.
 
 The upload creates a Gmail draft with the PDF attached and adds a row to a Google Sheet.
 
@@ -93,7 +93,9 @@ Run both commands again every time you change `clockify.env`.
 
    The client name before the first ` - ` becomes the company name, the Sheet tab, and the PDF filename.
 
-4. Export the monthly report as a PDF that contains selectable text.
+4. Export the Detailed report as a PDF that contains selectable text.
+
+   The Summary report is rejected.
 
    A scanned PDF without text will not work.
 

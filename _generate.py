@@ -212,7 +212,8 @@ ALREADY_HTML = page(
 FAILURE_HTML = page(
     "Report not processed",
     "The report was not processed.",
-    "Check that the PDF is a Clockify summary with dates as DD/MM/YYYY and a Total of HH:MM or HH:MM:SS.",
+    "Upload the Detailed report from Clockify, not the Summary report.",
+    "Dates must be DD/MM/YYYY, and the Total must be HH:MM or HH:MM:SS.",
     "Then look at the scenario run in Make.",
 )
 DENY_HTML = page(
@@ -326,7 +327,7 @@ UPLOAD_HTML = """<!DOCTYPE html>
         <form id="upload" method="post" enctype="multipart/form-data" action="/api/upload"
             style="background:#ffffff;border-radius:16px;padding:1.5rem 1.25rem;">
             <h1 style="font-size:1.35rem;line-height:1.3;margin:0 0 0.5rem;">Clockify time report</h1>
-            <p style="margin:0 0 1.25rem;color:#52606d;font-size:1rem;line-height:1.5;">Upload the monthly summary PDF and enter the password.</p>
+            <p style="margin:0 0 1.25rem;color:#52606d;font-size:1rem;line-height:1.5;">Upload the monthly Detailed PDF from Clockify and enter the password.</p>
             <p style="margin:0 0 1.25rem;color:#52606d;font-size:1rem;line-height:1.5;">This page does not ask you to sign in to Google.</p>
             <label for="report" style="display:block;font-weight:600;margin:0 0 0.5rem;">PDF file</label>
             <input id="report" name="report" type="file" accept="application/pdf,.pdf" required
@@ -1416,6 +1417,14 @@ def check(process, reminder, message):
     assert company_of(samples["same line"]) == "Sample Client"
     assert company_of(samples["next line"]) == "Sample Client"
     assert company_of(samples["acme"]) == "Acme Health"
+    summary_text = (
+        "Summary report\n01/11/2026 - 30/11/2026\n \n \nTotal: 145:15:00      \n"
+        "Project\nDevOps Consulting - Antidote Health 145:15:00 100,00%\n"
+        "Description\nAll Hands 01:00:00 0,69%\nHourly work 136:00:00 93,63%\n"
+    )
+    assert re.search(js_named(COMPANY_PATTERN), summary_text) is None
+    assert "Detailed report from Clockify" in FAILURE_HTML
+    assert "Detailed PDF from Clockify" in UPLOAD_HTML
     long_start, month_label = english_long("01/09/2026")
     long_end, _ = english_long("30/09/2026")
     assert long_start == "September 1, 2026"
@@ -1681,7 +1690,7 @@ def setup_md():
 
 This guide sets up a monthly time report.
 
-Each month you export a Clockify summary as a PDF and upload it on a web page.
+Each month you export the Clockify Detailed report as a PDF and upload it on a web page.
 
 The upload creates a Gmail draft with the PDF attached and adds a row to a Google Sheet.
 
@@ -1772,7 +1781,9 @@ Run both commands again every time you change `clockify.env`.
 
    The client name before the first ` - ` becomes the company name, the Sheet tab, and the PDF filename.
 
-4. Export the monthly report as a PDF that contains selectable text.
+4. Export the Detailed report as a PDF that contains selectable text.
+
+   The Summary report is rejected.
 
    A scanned PDF without text will not work.
 
