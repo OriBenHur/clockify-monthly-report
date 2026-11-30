@@ -27,6 +27,7 @@ DATE_PATTERN = r"(?<start>\d{2}/\d{2}/\d{4})\s*[-–—]\s*(?<end>\d{2}/\d{2}/\d
 HOURS_PATTERN = r"(?:^|\n)\s*Total:?\s*(?<hours>\d{1,4}:\d{2})(?::\d{2})?"
 # One entry longer than 9:00:00. The monthly Total line is not an entry.
 LONG_ENTRY_PATTERN = (
+    r"(?<![\d:])"
     r"(?<!Total: )(?<!Total )(?<!Total\n)(?<!Total:\n)"
     r"(?<!otal: )(?<!otal )(?<!otal\n)(?<!otal:\n)"
     r"(?<!OTAL: )(?<!OTAL )(?<!OTAL\n)(?<!OTAL:\n)"
@@ -1396,6 +1397,11 @@ def check(process, reminder, message):
     assert first_long_entry("Total\n85:30:00\n01/10/2026 Task 04:00:00\n") == ""
     assert first_long_entry("Subtotal 40:00:00\nTotal: 20:00:00\n") == ""
     assert first_long_entry("Project Total: 40:00:00\n01/10/2026 Task 12:00:00\n") == "12:00:00"
+    assert first_long_entry("Total: 145:15:00\n01/11/2026 Task 07:00:00\n") == ""
+    assert first_long_entry("Total: 145:15:00\n01/11/2026 Task 10:30:00\n") == "10:30:00"
+    assert first_long_entry("Total: 1145:15:00\n") == ""
+    assert first_long_entry("Total\n145:15:00\n01/11/2026 Task 08:15:00\n") == ""
+    assert first_long_entry("18:45 - 20:00\n07:45:00\n") == ""
     assert 'name="confirmLong" value="yes"' in UPLOAD_HTML
     assert last_hours(samples["same line"]) == "85:30"
     assert last_hours(samples["next line"]) == "85:30"
