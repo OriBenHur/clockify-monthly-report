@@ -2194,7 +2194,7 @@ def main():
             json.dumps(process, indent=2, ensure_ascii=False) + "\n",
         ROOT / "blueprints" / "monthly-reminder.blueprint.json":
             json.dumps(reminder, indent=2, ensure_ascii=False) + "\n",
-        ROOT / "SETUP.md": setup_md().replace("{{{{12.value}}}}", "{{12.value}}"),
+        ROOT / "README.md": setup_md().replace("{{{{12.value}}}}", "{{12.value}}"),
     }
     html_shared = {
         ROOT / "email-draft.html": message,
